@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice terrain</title>
+<meta name="claude:search" content="A test instrument for a voice-to-photo project. Words reshape a contour map laid over a photo while qualities of the voice raise six coloured water levels; flooded areas become masks that change the photo. Views: contour map, masks, and the transformed photo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ea,#15130f);--ink:light-dark(#1d1a14,#eee8dc);--dim:light-dark(#6d6658,#a39b8b);--line:light-dark(#d8d0c0,#3a352c);--acc:#d4512b;--panel:light-dark(#ebe6db,#1f1c17)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+button,label.btn{font:600 15px/1 Archivo,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button.on,button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled,label.off{opacity:.4;pointer-events:none}
+label.btn input{display:none}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:14px 16px 8px;max-width:820px;margin:0 auto}
+h1{font-size:34px;line-height:1.05;margin:0;font-weight:800;letter-spacing:-.01em}
+.sub{color:var(--dim);font-size:14px;margin-top:4px}
+main{max-width:820px;margin:0 auto;padding:0 16px 40px}
+.tabs{display:flex;gap:6px;margin:6px 0 10px}
+.stage{position:relative;background:#0d0c0a;border-radius:14px;overflow:hidden;display:flex;justify-content:center;align-items:center;min-height:240px}
+.stage canvas,.stage img{display:block;max-width:100%;max-height:64vh}
+#final{display:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#status{font-size:14px;color:var(--dim);min-height:1.5em}
+#status.err{color:var(--acc)}
+.layers{display:grid;gap:7px;margin:14px 0}
+.ly{display:grid;grid-template-columns:7.2em minmax(0,1fr) 3.2em;gap:10px;align-items:center;font-size:14px}
+.bar{position:relative;height:14px;background:var(--panel);border-radius:7px;overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;border-radius:7px}
+.bar b{position:absolute;top:0;bottom:0;width:3px;background:var(--ink);opacity:.7}
+.ly span:last-child{text-align:right;font-variant-numeric:tabular-nums;color:var(--dim)}
+.words{display:flex;flex-wrap:wrap;gap:5px;min-height:28px;margin:6px 0 12px}
+.words span{font-size:13px;padding:3px 9px;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
+details{background:var(--panel);border-radius:12px;padding:10px 14px;margin:10px 0}
+summary{cursor:pointer;font-weight:600}
+textarea{width:100%;min-height:110px;font:16px/1.4 Archivo,system-ui,sans-serif;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:8px}
+.note{font-size:13px;color:var(--dim);margin-top:6px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--dim)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+</style>
+<header>
+  <h1>Voice terrain</h1>
+  <div class="sub">Words reshape the map. The voice raises the water. What floods stays flooded.</div>
+</header>
+<main>
+  <div class="tabs" role="tablist">
+    <button id="tMap" class="on">Map</button><button id="tMask">Masks</button><button id="tPhoto">Photo</button>
+  </div>
+  <div class="stage"><canvas id="view" width="600" height="800"></canvas><img id="final" alt="Final image: press and hold to save"></div>
+  <div class="row">
+    <label class="btn">Photo<input id="photoIn" type="file" accept="image/*"></label>
+    <button id="mic">Live microphone</button>
+    <label class="btn" id="recLbl">Record<input id="recIn" type="file" accept="audio/*" capture></label>
+    <label class="btn" id="fileLbl">Choose recording<input id="fileIn" type="file" accept="audio/*,video/mp4"></label>
+    <button id="play" disabled>Play</button>
+    <button id="stop" disabled>Stop</button>
+  </div>
+  <div id="status">Choose a photo, or start without one.</div>
+  <div class="layers" id="layers"></div>
+  <div class="legend" id="legend"></div>
+  <div class="words" id="words"></div>
+  <details>
+    <summary>Words for a recording</summary>
+    <textarea id="text" placeholder="Paste or type what is said or sung in the recording. Live microphone mode hears the words itself."></textarea>
+    <div class="note">Recordings can't be transcribed in the browser, so their words come from here. They are spread over the parts of the recording where there is sound.</div>
+  </details>
+  <div class="note" id="micNote"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/meyda@5.6.3/dist/web/meyda.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/compromise@14.21.0/builds/compromise.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+
+// ---------------- layers: what the water does, and which voice qualities raise it ----------------
+// features: 0 loudness, 1 dynamics, 2 hardness, 3 breath, 4 register, 5 melody, 6 speed, 7 pauses
+const LAYERS = [
+  { id: "contrast", name: "Contrast",     color: [236, 122, 34],  main: [[2, 1], [0, 0.5]] },
+  { id: "darken",   name: "Darkening",    color: [44, 78, 196],   main: [[4, -1], [7, 0.5]] },
+  { id: "blur",     name: "Blur",         color: [24, 164, 150],  main: [[3, 1], [7, 0.6]] },
+  { id: "drain",    name: "Colour drain", color: [128, 128, 128], main: [[5, -1], [1, -0.4]] },
+  { id: "poster",   name: "Lost tones",   color: [206, 52, 160],  main: [[1, 1], [6, 0.5]] },
+  { id: "tint",     name: "Tint",         color: [222, 182, 20],  main: [[5, 1], [4, 0.5]] },
+];
+const REF = [0.4, 0.55, 0.3, 0.2, 0.35, 0.4, 0.45, 0.3], SPREAD = 3.5;
+const RISE_TAU = 4;          // seconds: the water reaches ~95% of what a steady voice asks for in ~12 s
+const MAX_FLOOD = 0.85;      // largest share of the image a layer can cover
+
+// ---------------- voice analysis ----------------
+const FRAME = 2048, SILENCE_DB = -50;
+const logNorm = (v, lo, hi) => clamp(Math.log(v / lo) / Math.log(hi / lo));
+function frameAnalyzer(sr) {
+  Meyda.bufferSize = FRAME; Meyda.sampleRate = sr;
+  const binHz = sr / FRAME, lo = Math.ceil(80 / binHz), hi = Math.floor(8000 / binHz);
+  return f => {
+    const m = Meyda.extract(["rms", "powerSpectrum", "spectralFlatness"], f);
+    const db = 20 * Math.log10(Math.max(m.rms, 1e-6));
+    let centroid = NaN;
+    if (db > SILENCE_DB) { let n = 0, d = 0; for (let k = lo; k <= hi; k++) { n += k * m.powerSpectrum[k]; d += m.powerSpectrum[k]; } if (d > 0) centroid = n / d * binHz; }
+    const p = db > SILENCE_DB ? pitch(f, sr) : null;
+    return { db, centroid, flat: m.spectralFlatness, pitch: p && p.c > 0.8 && p.hz >= 60 && p.hz <= 1000 ? p.hz : NaN };
+  };
+}
+function pitch(frame, sampleRate) {
+  const n = frame.length >> 1, sr = sampleRate / 2, x = new Float32Array(n);
+  for (let i = 0; i < n; i++) x[i] = 0.5 * (frame[2 * i] + frame[2 * i + 1]);
+  const maxLag = Math.min(Math.ceil(sr / 60), n >> 1), minLag = Math.floor(sr / 1000), d = new Float32Array(maxLag + 1);
+  for (let t = 0; t <= maxLag; t++) { let a = 0, m = 0; for (let i = 0; i < n - t; i++) { a += x[i] * x[i + t]; m += x[i] * x[i] + x[i + t] * x[i + t]; } d[t] = m > 0 ? 2 * a / m : 0; }
+  const peaks = []; let t = 1;
+  while (t < maxLag && d[t] > 0) t++;
+  while (t < maxLag) { while (t < maxLag && d[t] <= 0) t++; let b = -1, bt = -1; while (t < maxLag && d[t] > 0) { if (d[t] > b) { b = d[t]; bt = t; } t++; } if (bt > 0) peaks.push(bt); }
+  if (!peaks.length) return null;
+  let top = 0; for (const p of peaks) top = Math.max(top, d[p]);
+  const k = peaks.find(p => d[p] >= 0.9 * top && p >= minLag);
+  if (k === undefined || k >= maxLag) return null;
+  const a = d[k - 1], b = d[k], c = d[k + 1], q = a - 2 * b + c;
+  return { hz: sr / (k + (q ? (a - c) / (2 * q) : 0)), c: b };
+}
+function descriptors() {
+  const s = { t: 0, loud: 0, dbS: -60, dyn: 0, hard: .3, breath: .2, reg: .3, stS: NaN, mel: 0, speed: 0, pauses: .5, recent: [], lastOn: -1, ons: [], lastSound: -1e9, soundTime: 0 };
+  const ema = (p, x, dt, tau) => p + (x - p) * (1 - Math.exp(-dt / tau));
+  return { s, step(r, dt) {
+    s.t += dt; const t = s.t, db = Math.max(r.db, -80), sound = db > SILENCE_DB;
+    if (sound) { s.lastSound = t; s.soundTime += dt; }
+    s.loud = ema(s.loud, clamp((db + 60) / 60), dt, .6); s.dbS = ema(s.dbS, db, dt, 2); s.dyn = ema(s.dyn, clamp(Math.abs(db - s.dbS) / 15), dt, 1.5);
+    if (sound && isFinite(r.centroid)) s.hard = ema(s.hard, logNorm(r.centroid, 250, 5000), dt, .5);
+    if (sound && isFinite(r.flat)) s.breath = ema(s.breath, clamp(r.flat / .4), dt, .5);
+    if (isFinite(r.pitch)) { const st = 12 * Math.log2(r.pitch / 440); s.reg = ema(s.reg, logNorm(r.pitch, 60, 600), dt, 1); if (isNaN(s.stS)) s.stS = st; s.mel = ema(s.mel, clamp(Math.abs(st - s.stS) / 5), dt, 1); s.stS = ema(s.stS, st, dt, 1.5); }
+    s.recent.push({ t, db }); while (s.recent.length && s.recent[0].t < t - .12) s.recent.shift();
+    let mn = Infinity; for (const e of s.recent) mn = Math.min(mn, e.db);
+    if (db > -42 && db - mn > 7 && t - s.lastOn > .13) { s.ons.push(t); s.lastOn = t; }
+    while (s.ons.length && s.ons[0] < t - 3) s.ons.shift();
+    s.speed = ema(s.speed, clamp(s.ons.length / Math.min(3, Math.max(t, .5)) / 6), dt, 1.5);
+    s.pauses = ema(s.pauses, sound ? 0 : 1, dt, 3);
+    return { t, dt, f: [s.loud, s.dyn, s.hard, s.breath, s.reg, s.mel, s.speed, s.pauses], sound, silence: t - s.lastSound, soundTime: s.soundTime };
+  } };
+}
+function analyzeBuffer(buf, tail = 2.5) {
+  const sr = buf.sampleRate, n = buf.length, mono = new Float32Array(n);
+  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / buf.numberOfChannels; }
+  const hop = Math.round(sr / 60), dt = hop / sr, an = frameAnalyzer(sr), de = descriptors(), fr = new Float32Array(FRAME), tl = [];
+  for (let i = 0; i + hop <= n; i += hop) { fr.fill(0); fr.set(mono.subarray(i, Math.min(n, i + FRAME))); tl.push(de.step(an(fr), dt)); }
+  const end = de.s.t, sil = { db: -100, centroid: NaN, flat: 0, pitch: NaN };
+  for (let k = 0; k < Math.round(tail / dt); k++) tl.push(de.step(sil, dt));
+  return { tl, end };
+}
+
+// ---------------- words ----------------
+const STOP = new Set("a an the and or but if of to in on at by for with from as is are was were be been being am do does did have has had i you he she it we they me him her us them my your his its our their this that these those there here not no so than then too very just can could will would shall should may might must what which who whom whose when where why how all any each few more most other some such only own same s t don now oh ah yeah uh um through again over under into onto out up off about around also still even ever back away well like get got go goes went come came let make made say said know see seen one two way thing things".split(" "));
+const POS = new Set("love joy happy light bright warm sun sunny hope peace calm kind gentle sweet beautiful good great free laugh smile shine gold golden heaven dance sing alive bloom open soft tender rise glory grace blessed dream friend home young new morning spring summer clear wonder delight hallelujah best better fine sure safe".split(" "));
+const NEG = new Set("dark death dead die dying cold cry tears fear afraid pain hurt lost lose alone lonely sad sorrow grief night black broken break war blood hate angry anger fire burn fall falling end grave empty never nothing kill shadow storm hell sick wrong bad worse worst bitter cruel crime lie lies tired cut scream fight down".split(" "));
+const EMO = new Set("love hate fear joy sorrow grief anger longing desire heart soul tears cry laugh smile miss feel feeling feelings lonely afraid happy sad tender ache aching weep weeping kiss sigh".split(" "));
+function hashStr(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return h >>> 0; }
+function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function classify(text) {
+  const out = [];
+  let terms = null;
+  try { if (window.nlp) terms = nlp(text).terms().json().map(j => ({ w: j.terms[0].normal || j.text, tags: j.terms[0].tags || [] })); } catch (e) {}
+  if (!terms) terms = text.split(/\s+/).map(w => ({ w: w.toLowerCase().replace(/[^a-z']/g, ""), tags: [] }));
+  for (const { w: raw, tags } of terms) {
+    const w = (raw || "").toLowerCase().replace(/[^a-z']/g, "");
+    if (!w || w.length < 2 || STOP.has(w)) continue;
+    let cat = "other";
+    if (POS.has(w)) cat = "positive"; else if (NEG.has(w)) cat = "negative"; else if (EMO.has(w)) cat = "emotion";
+    else if (tags.includes("Verb") || (!tags.length && /(ing|ed)$/.test(w))) cat = "verb";
+    else if (tags.includes("Noun") || tags.includes("ProperNoun")) cat = "noun";
+    else if (!tags.length) cat = "noun";
+    out.push({ w, cat });
+  }
+  return out;
+}
+const CAT_COLOR = { positive: "#e3a51c", negative: "#3b57c4", emotion: "#c2449a", noun: "#7a6a52", verb: "#2a9d8f", other: "#888" };
+
+// ---------------- photo and terrain grids ----------------
+const WORK = 560, GRID = 128;
+let P = null;      // photo at work size
+let G = null;      // grids
+let seed = 1;
+function rankNorm(a) { const idx = Array.from(a.keys()).sort((i, j) => a[i] - a[j]); const o = new Float32Array(a.length); idx.forEach((k, r) => o[k] = r / (a.length - 1)); return o; }
+function boxBlur(src, w, h, r, ch = 1) {
+  const a = Float32Array.from(src), b = new Float32Array(src.length);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < h; y++) for (let c = 0; c < ch; c++) { let acc = 0; const row = y * w;
+      for (let x = -r; x <= r; x++) acc += a[(row + clamp(x, 0, w - 1)) * ch + c];
+      for (let x = 0; x < w; x++) { b[(row + x) * ch + c] = acc / (2 * r + 1); acc += a[(row + Math.min(w - 1, x + r + 1)) * ch + c] - a[(row + Math.max(0, x - r)) * ch + c]; } }
+    for (let x = 0; x < w; x++) for (let c = 0; c < ch; c++) { let acc = 0;
+      for (let y = -r; y <= r; y++) acc += b[(clamp(y, 0, h - 1) * w + x) * ch + c];
+      for (let y = 0; y < h; y++) { a[(y * w + x) * ch + c] = acc / (2 * r + 1); acc += b[(Math.min(h - 1, y + r + 1) * w + x) * ch + c] - b[(Math.max(0, y - r) * w + x) * ch + c]; } }
+  }
+  return a;
+}
+function valueNoise(gw, gh, r, cells) {
+  const cw = cells, chh = Math.max(2, Math.round(cells * gh / gw)), lat = [];
+  for (let i = 0; i < (cw + 2) * (chh + 2); i++) lat.push(r());
+  const o = new Float32Array(gw * gh);
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const fx = x / gw * cw, fy = y / gh * chh, ix = fx | 0, iy = fy | 0; let tx = fx - ix, ty = fy - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+    const L = (i, j) => lat[j * (cw + 2) + i];
+    o[y * gw + x] = (L(ix, iy) * (1 - tx) + L(ix + 1, iy) * tx) * (1 - ty) + (L(ix, iy + 1) * (1 - tx) + L(ix + 1, iy + 1) * tx) * ty;
+  }
+  return o;
+}
+async function setPhoto(blob) {
+  let w = 3 * 160, h = 4 * 160, data = null, bytes = 0;
+  if (blob) {
+    const bmp = await createImageBitmap(blob);
+    const k = Math.min(1, WORK / Math.max(bmp.width, bmp.height)); w = Math.round(bmp.width * k); h = Math.round(bmp.height * k);
+    const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"); g.drawImage(bmp, 0, 0, w, h);
+    data = g.getImageData(0, 0, w, h).data;
+    var photoCanvas = c;
+    const buf = new Uint8Array(await blob.arrayBuffer()); seed = 0x811c9dc5; for (let i = 0; i < buf.length; i += 7) { seed ^= buf[i]; seed = Math.imul(seed, 0x01000193); } seed >>>= 0;
+  } else { seed = 12345; data = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < data.length; i += 4) { data[i] = data[i + 1] = data[i + 2] = 120; data[i + 3] = 255; } }
+  const n = w * h, rgb = new Float32Array(n * 3), lum = new Float32Array(n), sat = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const r = data[4 * i] / 255, g = data[4 * i + 1] / 255, b = data[4 * i + 2] / 255; rgb[3 * i] = r; rgb[3 * i + 1] = g; rgb[3 * i + 2] = b; lum[i] = .299 * r + .587 * g + .114 * b; sat[i] = Math.max(r, g, b) - Math.min(r, g, b); }
+  const rad = Math.max(2, Math.round(Math.max(w, h) * 0.012));
+  const blurRGB = boxBlur(rgb, w, h, rad, 3);
+  const edge = new Float32Array(n);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; edge[i] = Math.hypot(lum[i + 1] - lum[i - 1], lum[i + w] - lum[i - w]); }
+  P = { w, h, rgb, blurRGB, data, canvas: blob ? photoCanvas : null };
+  // grids
+  const gw = w >= h ? GRID : Math.round(GRID * w / h), gh = w >= h ? Math.round(GRID * h / w) : GRID, gn = gw * gh;
+  const down = (src, r) => { const b = boxBlur(src, w, h, r); const o = new Float32Array(gn); for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) o[y * gw + x] = b[Math.min(h - 1, Math.round((y + .5) * h / gh)) * w + Math.min(w - 1, Math.round((x + .5) * w / gw))]; return o; };
+  const R = rng(seed);
+  const gl = down(lum, rad), gs = down(sat, rad), ge = down(edge, rad * 2);
+  const lumR = rankNorm(gl), satR = rankNorm(gs), edgeR = rankNorm(ge), shared = rankNorm(valueNoise(gw, gh, R, 4).map((v, i, a) => v));
+  const noiseL = LAYERS.map(() => rankNorm(valueNoise(gw, gh, R, 5)));
+  // where each layer floods first: low values flood first
+  const prop = [
+    edgeR.map(v => 1 - v),   // contrast: edges and forms first
+    lumR,                    // darkening: shadows first
+    edgeR,                   // blur: smooth, empty areas first
+    satR.map(v => 1 - v),    // colour drain: the most colourful areas first
+    edgeR,                   // lost tones: smooth gradients first
+    lumR.map(v => 1 - v),    // tint: highlights first
+  ];
+  const base = new Float32Array(gn); for (let i = 0; i < gn; i++) base[i] = 0.55 * lumR[i] + 0.45 * shared[i];
+  G = { gw, gh, gn, base, form: edgeR, prop, noiseL, S: new Float32Array(gn), H: new Float32Array(gn),
+        T: LAYERS.map(() => new Float32Array(gn)), M: LAYERS.map(() => new Float32Array(gn)) };
+  // pixel -> grid lookup for compositing
+  const look = new Float32Array(n * 2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { look[2 * (y * w + x)] = clamp((x + .5) / w * gw - .5, 0, gw - 1.001); look[2 * (y * w + x) + 1] = clamp((y + .5) / h * gh - .5, 0, gh - 1.001); }
+  P.look = look;
+  resetRun();
+  sizeView();
+}
+
+// ---------------- the run: levels, words, masks ----------------
+let run = null;
+function resetRun() {
+  if (!G) return;
+  G.S.fill(0); G.M.forEach(m => m.fill(0));
+  run = { A: LAYERS.map(() => 0), target: LAYERS.map(() => 0), level: LAYERS.map(() => -1), frames: 0, placed: [], words: [], wi: 0 };
+  terrain(); render(true);
+  $("final").style.display = "none"; $("view").style.display = "block";
+  $("words").innerHTML = ""; showLevels();
+}
+function terrain() {
+  const { gn, base, S, H, T, prop, noiseL } = G;
+  for (let i = 0; i < gn; i++) H[i] = base[i] + S[i];
+  for (let l = 0; l < LAYERS.length; l++) { const t = T[l], p = prop[l], q = noiseL[l]; for (let i = 0; i < gn; i++) t[i] = 0.55 * H[i] + 0.45 * (0.7 * p[i] + 0.3 * q[i]); }
+}
+function quantile(a, q) { const s = []; for (let i = 0; i < a.length; i += 3) s.push(a[i]); s.sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; }
+function targetsFrom(f) {
+  return LAYERS.map(L => { let num = 0, den = 0; for (const [i, w] of L.main) { const x = clamp(.5 + SPREAD * (f[i] - REF[i])); num += Math.abs(w) * (w < 0 ? 1 - x : x); den += Math.abs(w); }
+    const v = num / den; return clamp((v - .35) / .65) * MAX_FLOOD; });
+}
+// place one word on the map: it digs into the terrain where its meaning points
+function placeWord(word) {
+  const { gw, gh, S, form } = G, h = hashStr(word.w), r = rng(h);
+  let u = .08 + .84 * r(), v = .06 + .88 * r();
+  const dig = (cu, cv, depth, rad) => {
+    const asp = gw / gh, R2 = rad * rad;
+    const x0 = Math.max(0, Math.floor((cu - rad / asp * 1.5) * gw)), x1 = Math.min(gw - 1, Math.ceil((cu + rad / asp * 1.5) * gw));
+    const y0 = Math.max(0, Math.floor((cv - rad * 1.5) * gh)), y1 = Math.min(gh - 1, Math.ceil((cv + rad * 1.5) * gh));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const dx = ((x + .5) / gw - cu) * asp, dy = (y + .5) / gh - cv; S[y * gw + x] -= depth * Math.exp(-(dx * dx + dy * dy) / (2 * R2 / 2)); }
+  };
+  switch (word.cat) {
+    case "positive": v = .05 + .4 * v; dig(u, v, .12, .09); break;
+    case "negative": v = .55 + .4 * v; dig(u, v, .12, .09); break;
+    case "emotion": dig(u, v, .07, .18); break;
+    case "noun": { let best = -1; for (let k = 0; k < 8; k++) { const cu = r(), cv = r(), f = form[Math.min(gh - 1, cv * gh | 0) * gw + Math.min(gw - 1, cu * gw | 0)]; if (f > best) { best = f; u = cu; v = cv; } } dig(u, v, .13, .07); break; }
+    case "verb": { const a = r() * Math.PI; for (let k = 0; k <= 12; k++) { const s = k / 12 - .5; dig(clamp(u + Math.cos(a) * .35 * s), clamp(v + Math.sin(a) * .35 * s), .045, .035); } break; }
+    default: dig(u, v, .05, .06);
+  }
+  run.placed.push({ w: word.w, cat: word.cat, u, v });
+  if (run.placed.length > 14) run.placed.shift();
+  const chip = document.createElement("span"); chip.textContent = word.w; chip.style.borderColor = CAT_COLOR[word.cat]; chip.title = word.cat;
+  const box = $("words"); box.appendChild(chip); while (box.children.length > 18) box.firstChild.remove();
+}
+// one analysis frame of the performance
+function advance(fr) {
+  run.frames++;
+  while (run.wi < run.words.length && run.words[run.wi].t <= fr.t) placeWord(run.words[run.wi++]);
+  const tg = targetsFrom(fr.f);
+  for (let l = 0; l < LAYERS.length; l++) {
+    run.target[l] = tg[l];
+    if (fr.sound && tg[l] > run.A[l]) run.A[l] += (tg[l] - run.A[l]) * (1 - Math.exp(-fr.dt / RISE_TAU));   // rises toward what the voice asks, never sinks
+  }
+  if (run.frames % 6 === 0) flood();
+}
+function flood() {
+  terrain();
+  const { gn, T, M } = G;
+  for (let l = 0; l < LAYERS.length; l++) {
+    if (run.A[l] <= 0.002) continue;
+    const L = quantile(T[l], run.A[l]); run.level[l] = L;
+    const t = T[l], m = M[l];
+    for (let i = 0; i < gn; i++) { const d = smooth(-0.03, 0.03, L - t[i]); if (d > m[i]) m[i] = d; }
+  }
+}
+
+// ---------------- drawing ----------------
+let viewMode = "map";
+const view = $("view"), vg = view.getContext("2d");
+const gridCanvas = document.createElement("canvas"), gcx = gridCanvas.getContext("2d");
+function sizeView() {
+  if (!P) return;
+  if (viewMode === "photo") { view.width = P.w; view.height = P.h; }
+  else { const k = 2; view.width = P.w * k; view.height = P.h * k; }
+  gridCanvas.width = G.gw; gridCanvas.height = G.gh;
+}
+function render(force) {
+  if (!G) return;
+  if (viewMode === "map") drawMap(); else if (viewMode === "mask") drawMasks(); else drawPhoto();
+  showLevels();
+}
+function drawMap() {
+  const { gw, gh, gn, H, M } = G, img = gcx.createImageData(gw, gh), d = img.data;
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = y * gw + x, hx = H[Math.min(gn - 1, i + 1)] - H[Math.max(0, i - 1)], hy = H[Math.min(gn - 1, i + gw)] - H[Math.max(0, i - gw)];
+    const shade = clamp(.92 - (hx - hy) * 3, .7, 1);
+    let r = 239 * shade, g = 233 * shade, b = 220 * shade;
+    for (let l = 0; l < LAYERS.length; l++) { const m = M[l][i] * .62; if (m > 0) { const c = LAYERS[l].color; r += (c[0] - r) * m; g += (c[1] - g) * m; b += (c[2] - b) * m; } }
+    d[4 * i] = r; d[4 * i + 1] = g; d[4 * i + 2] = b; d[4 * i + 3] = 255;
+  }
+  gcx.putImageData(img, 0, 0);
+  vg.imageSmoothingEnabled = true; vg.imageSmoothingQuality = "high";
+  vg.drawImage(gridCanvas, 0, 0, view.width, view.height);
+  // faint photo underneath the map for orientation
+  vg.globalAlpha = .16; if (P.canvas) vg.drawImage(P.canvas, 0, 0, view.width, view.height); vg.globalAlpha = 1;
+  // contour lines (marching squares)
+  const sx = view.width / gw, sy = view.height / gh;
+  let lo = Infinity, hi = -Infinity; for (let i = 0; i < gn; i++) { lo = Math.min(lo, H[i]); hi = Math.max(hi, H[i]); }
+  const step = .04, first = Math.ceil(lo / step) * step;
+  for (let lev = first, k = Math.round(first / step); lev <= hi; lev += step, k++) {
+    vg.beginPath();
+    for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) {
+      const a = H[y * gw + x], b = H[y * gw + x + 1], c = H[(y + 1) * gw + x + 1], e = H[(y + 1) * gw + x];
+      const pts = [];
+      const cross = (p, q, px, py, qx, qy) => { if ((p < lev) !== (q < lev)) { const t = (lev - p) / (q - p); pts.push([(px + (qx - px) * t + .5) * sx, (py + (qy - py) * t + .5) * sy]); } };
+      cross(a, b, x, y, x + 1, y); cross(b, c, x + 1, y, x + 1, y + 1); cross(c, e, x + 1, y + 1, x, y + 1); cross(e, a, x, y + 1, x, y);
+      for (let j = 0; j + 1 < pts.length; j += 2) { vg.moveTo(pts[j][0], pts[j][1]); vg.lineTo(pts[j + 1][0], pts[j + 1][1]); }
+    }
+    const index = k % 5 === 0;
+    vg.strokeStyle = index ? "rgba(92,64,38,.85)" : "rgba(120,88,58,.5)"; vg.lineWidth = index ? 2.2 : 1.1; vg.stroke();
+  }
+  // words where they landed
+  vg.font = `600 ${Math.round(view.width / 30)}px Archivo, system-ui, sans-serif`; vg.textAlign = "center";
+  run.placed.forEach((p, i) => { const a = .35 + .65 * (i + 1) / run.placed.length; vg.globalAlpha = a; const x = p.u * view.width, y = p.v * view.height;
+    vg.fillStyle = CAT_COLOR[p.cat]; vg.beginPath(); vg.arc(x, y, view.width / 140, 0, 7); vg.fill();
+    const tx = clamp(x, view.width * .1, view.width * .9);
+    vg.lineWidth = 4; vg.strokeStyle = "rgba(245,240,230,.9)"; vg.strokeText(p.w, tx, y - view.width / 70); vg.fillStyle = "#2a2118"; vg.fillText(p.w, tx, y - view.width / 70); });
+  vg.globalAlpha = 1;
+}
+function drawMasks() {
+  const { gw, gh, M } = G, W = view.width, Hh = view.height, cols = 2, rows = 3, pad = W * .02;
+  const tw = (W - pad * (cols + 1)) / cols, th = (Hh - pad * (rows + 1)) / rows;
+  vg.fillStyle = "#0d0c0a"; vg.fillRect(0, 0, W, Hh);
+  LAYERS.forEach((L, l) => {
+    const img = gcx.createImageData(gw, gh), d = img.data, m = M[l]; let sum = 0;
+    for (let i = 0; i < m.length; i++) { const v = m[i]; sum += v; d[4 * i] = 20 + v * (L.color[0] - 20); d[4 * i + 1] = 20 + v * (L.color[1] - 20); d[4 * i + 2] = 20 + v * (L.color[2] - 20); d[4 * i + 3] = 255; }
+    gcx.putImageData(img, 0, 0);
+    const k = Math.min(tw / gw, th / gh), dw = gw * k, dh = gh * k, cx = pad + (l % cols) * (tw + pad) + (tw - dw) / 2, cy = pad + (l / cols | 0) * (th + pad) + (th - dh) / 2;
+    vg.imageSmoothingEnabled = true; vg.drawImage(gridCanvas, cx, cy, dw, dh);
+    vg.font = `600 ${Math.round(W / 26)}px Archivo, system-ui, sans-serif`; vg.textAlign = "left"; vg.fillStyle = "#fff";
+    vg.fillText(`${L.name} ${Math.round(100 * sum / m.length)}%`, cx + 8, cy + W / 22);
+  });
+}
+function drawPhoto() {
+  const { w, h, rgb, blurRGB, look } = P, { gw, M } = G, out = vg.createImageData(w, h), d = out.data;
+  const tint = [1.15, 0.98, 0.7];   // warm tint; hue comes from the photo seed below
+  const th = rng(seed ^ 0x9e37)() * 6.283; const tr = [.75 + .35 * Math.cos(th), .75 + .35 * Math.cos(th - 2.09), .75 + .35 * Math.cos(th + 2.09)];
+  for (let i = 0, n = w * h; i < n; i++) {
+    const gx = look[2 * i], gy = look[2 * i + 1], x0 = gx | 0, y0 = gy | 0, fx = gx - x0, fy = gy - y0, j = y0 * gw + x0;
+    const m = l => { const a = M[l]; return (a[j] * (1 - fx) + a[j + 1] * fx) * (1 - fy) + (a[j + gw] * (1 - fx) + a[j + gw + 1] * fx) * fy; };
+    let r = rgb[3 * i], g = rgb[3 * i + 1], b = rgb[3 * i + 2];
+    const br = blurRGB[3 * i], bg = blurRGB[3 * i + 1], bb = blurRGB[3 * i + 2];
+    let k = m(2); if (k) { r += (br - r) * k; g += (bg - g) * k; b += (bb - b) * k; }                       // blur
+    k = m(0); if (k) { r += 1.6 * k * (r - br); g += 1.6 * k * (g - bg); b += 1.6 * k * (b - bb);            // contrast
+      r = r + (smooth(0, 1, r) - r) * k; g = g + (smooth(0, 1, g) - g) * k; b = b + (smooth(0, 1, b) - b) * k; }
+    k = m(4); if (k) { r += (Math.round(r * 3) / 3 - r) * k; g += (Math.round(g * 3) / 3 - g) * k; b += (Math.round(b * 3) / 3 - b) * k; } // lost tones
+    k = m(3); if (k) { const Y = .299 * r + .587 * g + .114 * b; r += (Y - r) * k; g += (Y - g) * k; b += (Y - b) * k; } // colour drain
+    k = m(5); if (k) { const Y = .299 * r + .587 * g + .114 * b; r += (Y * tr[0] * 1.25 - r) * k * .7; g += (Y * tr[1] * 1.25 - g) * k * .7; b += (Y * tr[2] * 1.25 - b) * k * .7; } // tint
+    k = m(1); if (k) { const f = 1 - .6 * k; r *= f; g *= f; b *= f; }                                     // darkening
+    d[4 * i] = r * 255; d[4 * i + 1] = g * 255; d[4 * i + 2] = b * 255; d[4 * i + 3] = 255;
+  }
+  vg.putImageData(out, 0, 0);
+}
+function showLevels() {
+  if (!run) return;
+  $("layers").innerHTML = LAYERS.map((L, l) => { const c = `rgb(${L.color})`, m = G.M[l]; let s = 0; for (let i = 0; i < m.length; i++) s += m[i];
+    return `<div class="ly"><span>${L.name}</span><div class="bar"><i style="width:${(100 * s / m.length).toFixed(1)}%;background:${c}"></i><b style="left:${(100 * run.target[l]).toFixed(1)}%"></b></div><span>${Math.round(100 * s / m.length)}%</span></div>`; }).join("");
+}
+$("legend").innerHTML = "Bars: area flooded so far. Tick: what the voice is asking for right now. Words: " +
+  Object.entries(CAT_COLOR).filter(([k]) => k !== "other").map(([k, c]) => `<span><i style="background:${c}"></i>${k}</span>`).join("");
+
+// ---------------- sources ----------------
+let busy = false, stopFn = null, session = null, renderClock = 0;
+const status = (s, err) => { $("status").textContent = s; $("status").classList.toggle("err", !!err); };
+function ui() {
+  $("mic").disabled = busy; $("play").disabled = busy || !session; $("stop").disabled = !busy;
+  ["recLbl", "fileLbl"].forEach(id => $(id).classList.toggle("off", busy));
+}
+function throttledRender(now) { const gap = viewMode === "photo" ? 110 : 60; if (now - renderClock > gap) { renderClock = now; render(); } }
+function finish() {
+  busy = false; stopFn = null; ui(); render();
+  const url = view.toDataURL("image/jpeg", .92); $("final").src = url;
+  if (viewMode === "photo") { $("final").style.display = "block"; view.style.display = "none"; }
+  status(viewMode === "photo" ? "Done. Press and hold the image to save it." : "Done. Switch views to compare; Play runs it again.");
+}
+function wordsFromText(tl) {
+  const words = classify($("text").value || "");
+  if (!words.length) return [];
+  const total = tl.filter(f => f.sound).reduce((a, f) => a + f.dt, 0) || 1; let acc = 0, wi = 0; const out = [];
+  for (const f of tl) { if (!f.sound) continue; acc += f.dt; while (wi < words.length && (wi + .5) / words.length * total <= acc) out.push({ ...words[wi++], t: f.t }); }
+  return out;
+}
+async function loadRecording(file) {
+  if (!G) await setPhoto(null);
+  busy = true; ui(); status("Analysing the recording…");
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const buf = await ctx.decodeAudioData(await file.arrayBuffer()); ctx.close();
+    const { tl, end } = analyzeBuffer(buf);
+    session = { blob: file, tl, end };
+    busy = false; ui(); status(`Ready: ${end.toFixed(1)} s. Press Play.`);
+  } catch (e) { busy = false; ui(); status("Could not read that recording: " + e.message, true); }
+}
+function play() {
+  if (!session) return;
+  resetRun(); busy = true; ui();
+  run.words = wordsFromText(session.tl);
+  const audio = new Audio(URL.createObjectURL(session.blob));
+  let idx = 0, endedAt = null, stopped = false;
+  audio.onended = () => endedAt = performance.now();
+  stopFn = () => { stopped = true; audio.pause(); };
+  audio.play().catch(() => { endedAt = performance.now(); status("Playing silently: the browser blocked the sound."); });
+  status("Playing…");
+  const tick = now => {
+    const t = stopped ? Infinity : endedAt === null ? audio.currentTime : session.end + (performance.now() - endedAt) / 1000;
+    while (idx < session.tl.length && session.tl[idx].t <= t) advance(session.tl[idx++]);
+    throttledRender(now);
+    if (idx < session.tl.length) requestAnimationFrame(tick); else finish();
+  };
+  requestAnimationFrame(tick);
+}
+async function live() {
+  if (!G) await setPhoto(null);
+  let stream, ctx;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
+  } catch (e) {
+    status("The microphone is blocked here. Use Record (your phone's recorder), or open this page from your own site.", true); return;
+  }
+  resetRun(); busy = true; ui();
+  const an = ctx.createAnalyser(); an.fftSize = FRAME; an.smoothingTimeConstant = 0; ctx.createMediaStreamSource(stream).connect(an);
+  const fa = frameAnalyzer(ctx.sampleRate), de = descriptors(), buf = new Float32Array(FRAME);
+  const chunks = [], rec = new MediaRecorder(stream); rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.start();
+  const tl = [], words = []; let last = performance.now(), on = true, recog = null;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) { recog = new SR(); recog.lang = "en-US"; recog.continuous = true; recog.interimResults = false;
+    recog.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) for (const w of classify(e.results[i][0].transcript)) { const x = { ...w, t: de.s.t }; words.push(x); run.words.push(x); } };
+    recog.onend = () => { if (on) try { recog.start(); } catch (e) {} };
+    try { recog.start(); } catch (e) {} }
+  else $("micNote").textContent = "This browser has no speech recognition, so only the voice qualities are used.";
+  const end = () => { if (!on) return; on = false; try { recog && (recog.onend = null, recog.stop()); } catch (e) {}
+    rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); ctx.close(); session = { blob: new Blob(chunks, { type: rec.mimeType }), tl, end: de.s.t, liveWords: words };
+      $("text").value = $("text").value || words.map(w => w.w).join(" "); finish(); };
+    rec.stop(); };
+  stopFn = end;
+  status("Listening. Stops after 3 s of silence.");
+  const tick = now => {
+    if (!on) return;
+    const dt = Math.min(.1, (now - last) / 1000); last = now;
+    an.getFloatTimeDomainData(buf);
+    const fr = de.step(fa(buf), dt); tl.push(fr); advance(fr);
+    throttledRender(now);
+    if ((fr.soundTime > 2 && fr.silence > 3) || fr.t > 300) return end();
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+// ---------------- wiring ----------------
+function setView(m) {
+  viewMode = m; ["tMap", "tMask", "tPhoto"].forEach(id => $(id).classList.toggle("on", id === { map: "tMap", mask: "tMask", photo: "tPhoto" }[m]));
+  $("final").style.display = "none"; view.style.display = "block"; sizeView(); render(true);
+}
+$("tMap").onclick = () => setView("map"); $("tMask").onclick = () => setView("mask"); $("tPhoto").onclick = () => setView("photo");
+$("photoIn").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try { await setPhoto(f); render(true); status(session ? "Photo ready. Press Play." : "Photo ready. Now record, choose a recording, or use the live microphone."); }
+  catch (err) { status("Could not open that photo: " + err.message, true); } };
+const onAudio = e => { const f = e.target.files[0]; e.target.value = ""; if (f) loadRecording(f); };
+$("recIn").onchange = onAudio; $("fileIn").onchange = onAudio;
+$("mic").onclick = live; $("play").onclick = play; $("stop").onclick = () => stopFn && stopFn();
+const micOK = !(document.featurePolicy && document.featurePolicy.allowsFeature && !document.featurePolicy.allowsFeature("microphone"));
+if (!micOK) { $("mic").disabled = true; $("micNote").textContent = "Live microphone is blocked inside Claude. Record with your phone instead, or upload this page to your own site for live listening with live words."; }
+setPhoto(null).then(() => render(true));
+window.__vt = { setPhoto, loadRecording, play, setView, get session() { return session; }, get busy() { return busy; } };
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
