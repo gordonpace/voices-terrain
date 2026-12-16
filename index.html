@@ -39,6 +39,10 @@ main{max-width:820px;margin:0 auto;padding:0 16px 40px}
 .bar i{position:absolute;inset:0 auto 0 0;border-radius:7px}
 .bar b{position:absolute;top:0;bottom:0;width:3px;background:var(--ink);opacity:.7}
 .ly span:last-child{text-align:right;font-variant-numeric:tabular-nums;color:var(--dim)}
+.heard{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--panel);font-size:17px;line-height:1.35;min-height:3.4em;max-height:6.2em;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.heard .lbl{font-size:12px;color:var(--dim);font-weight:600}
+#heardInterim{color:var(--dim)}
+#heardText mark{background:none;color:inherit;border-bottom:3px solid;padding:0 1px}
 .words{display:flex;flex-wrap:wrap;gap:5px;min-height:28px;margin:6px 0 12px}
 .words span{font-size:13px;padding:3px 9px;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
 details{background:var(--panel);border-radius:12px;padding:10px 14px;margin:10px 0}
@@ -57,6 +61,7 @@ textarea{width:100%;min-height:110px;font:16px/1.4 Archivo,system-ui,sans-serif;
     <button id="tMap" class="on">Map</button><button id="tMask">Masks</button><button id="tPhoto">Photo</button>
   </div>
   <div class="stage"><canvas id="view" width="600" height="800"></canvas><img id="final" alt="Final image: press and hold to save"></div>
+  <div class="heard" id="heard"><span class="lbl">Hearing</span><div><span id="heardText"></span><span id="heardInterim"></span></div></div>
   <div class="row">
     <label class="btn">Photo<input id="photoIn" type="file" accept="image/*"></label>
     <button id="mic">Live microphone</button>
@@ -88,14 +93,14 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t *
 // features: 0 loudness, 1 dynamics, 2 hardness, 3 breath, 4 register, 5 melody, 6 speed, 7 pauses
 const LAYERS = [
   { id: "contrast", name: "Contrast",     color: [236, 122, 34],  main: [[2, 1], [0, 0.5]] },
-  { id: "darken",   name: "Darkening",    color: [44, 78, 196],   main: [[4, -1], [7, 0.5]] },
+  { id: "darken",   name: "Darkening",    color: [44, 78, 196],   main: [[7, 1], [4, -0.4]] },
   { id: "blur",     name: "Blur",         color: [24, 164, 150],  main: [[3, 1], [7, 0.6]] },
   { id: "drain",    name: "Colour drain", color: [128, 128, 128], main: [[5, -1], [1, -0.4]] },
   { id: "poster",   name: "Lost tones",   color: [206, 52, 160],  main: [[1, 1], [6, 0.5]] },
   { id: "tint",     name: "Tint",         color: [222, 182, 20],  main: [[5, 1], [4, 0.5]] },
 ];
-const REF = [0.4, 0.55, 0.3, 0.2, 0.35, 0.4, 0.45, 0.3], SPREAD = 3.5;
-const RISE_TAU = 4;          // seconds: the water reaches ~95% of what a steady voice asks for in ~12 s
+const REF = [0.38, 0.55, 0.3, 0.2, 0.25, 0.3, 0.45, 0.3], SPREAD = 3.5;
+const RISE_TAU = 3;          // seconds: the water reaches ~95% of what a steady voice asks for in ~9 s
 const MAX_FLOOD = 0.85;      // largest share of the image a layer can cover
 
 // ---------------- voice analysis ----------------
@@ -183,8 +188,20 @@ function classify(text) {
 }
 const CAT_COLOR = { positive: "#e3a51c", negative: "#3b57c4", emotion: "#c2449a", noun: "#7a6a52", verb: "#2a9d8f", other: "#888" };
 
+const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let heardHTML = "";
+function addHeard(text, words) {
+  const marks = new Map(words.map(w => [w.w, w.cat]));
+  const html = text.trim().split(/\s+/).map(tok => { const k = tok.toLowerCase().replace(/[^a-z']/g, ""); const c = marks.get(k);
+    return c ? `<mark style="border-color:${CAT_COLOR[c]}">${esc(tok)}</mark>` : esc(tok); }).join(" ");
+  heardHTML = (heardHTML + " " + html).trim();
+  if (heardHTML.length > 1400) heardHTML = heardHTML.slice(heardHTML.indexOf(" ", heardHTML.length - 1200) + 1);
+  document.getElementById("heardText").innerHTML = heardHTML + " ";
+}
+function setInterim(t) { document.getElementById("heardInterim").textContent = t; }
+
 // ---------------- photo and terrain grids ----------------
-const WORK = 560, GRID = 128;
+const WORK = 560, GRID = 176;
 let P = null;      // photo at work size
 let G = null;      // grids
 let seed = 1;
@@ -225,15 +242,15 @@ async function setPhoto(blob) {
   const n = w * h, rgb = new Float32Array(n * 3), lum = new Float32Array(n), sat = new Float32Array(n);
   for (let i = 0; i < n; i++) { const r = data[4 * i] / 255, g = data[4 * i + 1] / 255, b = data[4 * i + 2] / 255; rgb[3 * i] = r; rgb[3 * i + 1] = g; rgb[3 * i + 2] = b; lum[i] = .299 * r + .587 * g + .114 * b; sat[i] = Math.max(r, g, b) - Math.min(r, g, b); }
   const rad = Math.max(2, Math.round(Math.max(w, h) * 0.012));
-  const blurRGB = boxBlur(rgb, w, h, rad, 3);
+  const blurRGB = boxBlur(rgb, w, h, rad, 3), bigRGB = boxBlur(rgb, w, h, rad * 3, 3);
   const edge = new Float32Array(n);
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; edge[i] = Math.hypot(lum[i + 1] - lum[i - 1], lum[i + w] - lum[i - w]); }
-  P = { w, h, rgb, blurRGB, data, canvas: blob ? photoCanvas : null };
+  P = { w, h, rgb, blurRGB, bigRGB, data, canvas: blob ? photoCanvas : null };
   // grids
   const gw = w >= h ? GRID : Math.round(GRID * w / h), gh = w >= h ? Math.round(GRID * h / w) : GRID, gn = gw * gh;
   const down = (src, r) => { const b = boxBlur(src, w, h, r); const o = new Float32Array(gn); for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) o[y * gw + x] = b[Math.min(h - 1, Math.round((y + .5) * h / gh)) * w + Math.min(w - 1, Math.round((x + .5) * w / gw))]; return o; };
   const R = rng(seed);
-  const gl = down(lum, rad), gs = down(sat, rad), ge = down(edge, rad * 2);
+  const gl = down(lum, rad), gs = down(sat, rad), ge = down(edge, rad);
   const lumR = rankNorm(gl), satR = rankNorm(gs), edgeR = rankNorm(ge), shared = rankNorm(valueNoise(gw, gh, R, 4).map((v, i, a) => v));
   const noiseL = LAYERS.map(() => rankNorm(valueNoise(gw, gh, R, 5)));
   // where each layer floods first: low values flood first
@@ -245,7 +262,7 @@ async function setPhoto(blob) {
     edgeR,                   // lost tones: smooth gradients first
     lumR.map(v => 1 - v),    // tint: highlights first
   ];
-  const base = new Float32Array(gn); for (let i = 0; i < gn; i++) base[i] = 0.55 * lumR[i] + 0.45 * shared[i];
+  const base = new Float32Array(gn); for (let i = 0; i < gn; i++) base[i] = 0.7 * lumR[i] + 0.3 * shared[i];
   G = { gw, gh, gn, base, form: edgeR, prop, noiseL, S: new Float32Array(gn), H: new Float32Array(gn),
         T: LAYERS.map(() => new Float32Array(gn)), M: LAYERS.map(() => new Float32Array(gn)) };
   // pixel -> grid lookup for compositing
@@ -264,12 +281,12 @@ function resetRun() {
   run = { A: LAYERS.map(() => 0), target: LAYERS.map(() => 0), level: LAYERS.map(() => -1), frames: 0, placed: [], words: [], wi: 0 };
   terrain(); render(true);
   $("final").style.display = "none"; $("view").style.display = "block";
-  $("words").innerHTML = ""; showLevels();
+  $("words").innerHTML = ""; heardHTML = ""; $("heardText").innerHTML = ""; setInterim(""); showLevels();
 }
 function terrain() {
   const { gn, base, S, H, T, prop, noiseL } = G;
   for (let i = 0; i < gn; i++) H[i] = base[i] + S[i];
-  for (let l = 0; l < LAYERS.length; l++) { const t = T[l], p = prop[l], q = noiseL[l]; for (let i = 0; i < gn; i++) t[i] = 0.55 * H[i] + 0.45 * (0.7 * p[i] + 0.3 * q[i]); }
+  for (let l = 0; l < LAYERS.length; l++) { const t = T[l], p = prop[l], q = noiseL[l]; for (let i = 0; i < gn; i++) t[i] = 0.45 * H[i] + 0.55 * (0.85 * p[i] + 0.15 * q[i]); }
 }
 function quantile(a, q) { const s = []; for (let i = 0; i < a.length; i += 3) s.push(a[i]); s.sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; }
 function targetsFrom(f) {
@@ -295,6 +312,7 @@ function placeWord(word) {
     default: dig(u, v, .05, .06);
   }
   run.placed.push({ w: word.w, cat: word.cat, u, v });
+  if (!word.live) addHeard(word.w, [word]);
   if (run.placed.length > 14) run.placed.shift();
   const chip = document.createElement("span"); chip.textContent = word.w; chip.style.borderColor = CAT_COLOR[word.cat]; chip.title = word.cat;
   const box = $("words"); box.appendChild(chip); while (box.children.length > 18) box.firstChild.remove();
@@ -389,21 +407,28 @@ function drawMasks() {
   });
 }
 function drawPhoto() {
-  const { w, h, rgb, blurRGB, look } = P, { gw, M } = G, out = vg.createImageData(w, h), d = out.data;
-  const tint = [1.15, 0.98, 0.7];   // warm tint; hue comes from the photo seed below
-  const th = rng(seed ^ 0x9e37)() * 6.283; const tr = [.75 + .35 * Math.cos(th), .75 + .35 * Math.cos(th - 2.09), .75 + .35 * Math.cos(th + 2.09)];
+  const { w, h, rgb, blurRGB, bigRGB, look } = P, { gw, M } = G, out = vg.createImageData(w, h), d = out.data;
+  const th = rng(seed ^ 0x9e37)() * 6.283;
+  const dk = [.5 + .4 * Math.cos(th), .5 + .4 * Math.cos(th - 2.09), .5 + .4 * Math.cos(th + 2.09)];          // tint: shadow colour
+  const lt = [1 - .25 * Math.cos(th), 1 - .25 * Math.cos(th - 2.09), 1 - .25 * Math.cos(th + 2.09)];         // tint: light colour
   for (let i = 0, n = w * h; i < n; i++) {
     const gx = look[2 * i], gy = look[2 * i + 1], x0 = gx | 0, y0 = gy | 0, fx = gx - x0, fy = gy - y0, j = y0 * gw + x0;
     const m = l => { const a = M[l]; return (a[j] * (1 - fx) + a[j + 1] * fx) * (1 - fy) + (a[j + gw] * (1 - fx) + a[j + gw + 1] * fx) * fy; };
     let r = rgb[3 * i], g = rgb[3 * i + 1], b = rgb[3 * i + 2];
-    const br = blurRGB[3 * i], bg = blurRGB[3 * i + 1], bb = blurRGB[3 * i + 2];
-    let k = m(2); if (k) { r += (br - r) * k; g += (bg - g) * k; b += (bb - b) * k; }                       // blur
-    k = m(0); if (k) { r += 1.6 * k * (r - br); g += 1.6 * k * (g - bg); b += 1.6 * k * (b - bb);            // contrast
-      r = r + (smooth(0, 1, r) - r) * k; g = g + (smooth(0, 1, g) - g) * k; b = b + (smooth(0, 1, b) - b) * k; }
-    k = m(4); if (k) { r += (Math.round(r * 3) / 3 - r) * k; g += (Math.round(g * 3) / 3 - g) * k; b += (Math.round(b * 3) / 3 - b) * k; } // lost tones
-    k = m(3); if (k) { const Y = .299 * r + .587 * g + .114 * b; r += (Y - r) * k; g += (Y - g) * k; b += (Y - b) * k; } // colour drain
-    k = m(5); if (k) { const Y = .299 * r + .587 * g + .114 * b; r += (Y * tr[0] * 1.25 - r) * k * .7; g += (Y * tr[1] * 1.25 - g) * k * .7; b += (Y * tr[2] * 1.25 - b) * k * .7; } // tint
-    k = m(1); if (k) { const f = 1 - .6 * k; r *= f; g *= f; b *= f; }                                     // darkening
+    const sr = blurRGB[3 * i], sg = blurRGB[3 * i + 1], sb = blurRGB[3 * i + 2];
+    let k = m(2); if (k) { r += (bigRGB[3 * i] - r) * k; g += (bigRGB[3 * i + 1] - g) * k; b += (bigRGB[3 * i + 2] - b) * k; }   // blur: detail melts
+    k = m(0); if (k) {                                                                                                     // contrast: edges cut, colours punch
+      r += 2.4 * k * (r - sr); g += 2.4 * k * (g - sg); b += 2.4 * k * (b - sb);
+      r = clamp(r); g = clamp(g); b = clamp(b);
+      r += (smooth(0, 1, r) - r) * k; g += (smooth(0, 1, g) - g) * k; b += (smooth(0, 1, b) - b) * k;
+      const Y = .299 * r + .587 * g + .114 * b, sat = 1 + .7 * k; r = Y + (r - Y) * sat; g = Y + (g - Y) * sat; b = Y + (b - Y) * sat; }
+    k = m(4); if (k) { r = clamp(r); g = clamp(g); b = clamp(b);                                                         // lost tones: flat poster areas
+      r += (Math.round(r * 2.5) / 2.5 - r) * k; g += (Math.round(g * 2.5) / 2.5 - g) * k; b += (Math.round(b * 2.5) / 2.5 - b) * k; }
+    k = m(3); if (k) { const Y = .299 * r + .587 * g + .114 * b; r += (Y - r) * k * .85; g += (Y - g) * k * .85; b += (Y - b) * k * .85; } // colour drain
+    k = m(5); if (k) { const Y = clamp(.299 * r + .587 * g + .114 * b);                                                   // tint: duotone
+      const tr = dk[0] * (1 - Y) * Y * 2 + lt[0] * Y * Y + 0, tg = dk[1] * (1 - Y) * Y * 2 + lt[1] * Y * Y, tb = dk[2] * (1 - Y) * Y * 2 + lt[2] * Y * Y;
+      r += (tr - r) * k * .85; g += (tg - g) * k * .85; b += (tb - b) * k * .85; }
+    k = m(1); if (k) { const f = 1 - .38 * k; r *= f; g *= f; b *= f; }                                                  // darkening
     d[4 * i] = r * 255; d[4 * i + 1] = g * 255; d[4 * i + 2] = b * 255; d[4 * i + 3] = 255;
   }
   vg.putImageData(out, 0, 0);
@@ -481,8 +506,13 @@ async function live() {
   const chunks = [], rec = new MediaRecorder(stream); rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.start();
   const tl = [], words = []; let last = performance.now(), on = true, recog = null;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SR) { recog = new SR(); recog.lang = "en-US"; recog.continuous = true; recog.interimResults = false;
-    recog.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) for (const w of classify(e.results[i][0].transcript)) { const x = { ...w, t: de.s.t }; words.push(x); run.words.push(x); } };
+  if (SR) { recog = new SR(); recog.lang = "en-US"; recog.continuous = true; recog.interimResults = true;
+    recog.onresult = e => { let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) { const txt = e.results[i][0].transcript;
+        if (e.results[i].isFinal) { const cw = classify(txt); addHeard(txt, cw); for (const w of cw) { const x = { ...w, t: de.s.t, live: true }; words.push(x); run.words.push(x); } }
+        else interim += txt; }
+      setInterim(interim); };
+    recog.onerror = e => { $("micNote").textContent = "Speech recognition: " + e.error + (e.error === "audio-capture" || e.error === "not-allowed" ? ". The voice is still measured; words may not arrive." : ""); };
     recog.onend = () => { if (on) try { recog.start(); } catch (e) {} };
     try { recog.start(); } catch (e) {} }
   else $("micNote").textContent = "This browser has no speech recognition, so only the voice qualities are used.";
