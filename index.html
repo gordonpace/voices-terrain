@@ -75,9 +75,9 @@ textarea{width:100%;min-height:110px;font:16px/1.4 Archivo,system-ui,sans-serif;
   <div class="legend" id="legend"></div>
   <div class="words" id="words"></div>
   <details>
-    <summary>Words for a recording</summary>
-    <textarea id="text" placeholder="Paste or type what is said or sung in the recording. Live microphone mode hears the words itself."></textarea>
-    <div class="note">Recordings can't be transcribed in the browser, so their words come from here. They are spread over the parts of the recording where there is sound.</div>
+    <summary>Type the words instead (optional)</summary>
+    <textarea id="text" placeholder="Leave empty to let the phone hear the words. Typed text replaces what it hears in recordings."></textarea>
+    <div class="note">Words are heard by a small speech model that runs on the phone (about 40 MB, downloaded once). Typed words are spread over the parts of the recording where there is sound.</div>
   </details>
   <div class="note" id="micNote"></div>
 </main>
@@ -101,10 +101,11 @@ const LAYERS = [
 ];
 const REF = [0.38, 0.55, 0.3, 0.2, 0.25, 0.3, 0.45, 0.3], SPREAD = 3.5;
 const RISE_TAU = 3;          // seconds: the water reaches ~95% of what a steady voice asks for in ~9 s
-const MAX_FLOOD = 0.85;      // largest share of the image a layer can cover
+const MAX_FLOOD = 0.85;
+const DEPTH = 0.16;          // how far below the water level an area must lie for the full effect      // largest share of the image a layer can cover
 
 // ---------------- voice analysis ----------------
-const FRAME = 2048, SILENCE_DB = -50;
+const FRAME = 2048, SILENCE_DB = -78;   // only true digital silence; speech is judged against the room's own noise floor
 const logNorm = (v, lo, hi) => clamp(Math.log(v / lo) / Math.log(hi / lo));
 function frameAnalyzer(sr) {
   Meyda.bufferSize = FRAME; Meyda.sampleRate = sr;
@@ -134,18 +135,25 @@ function pitch(frame, sampleRate) {
   return { hz: sr / (k + (q ? (a - c) / (2 * q) : 0)), c: b };
 }
 function descriptors() {
-  const s = { t: 0, loud: 0, dbS: -60, dyn: 0, hard: .3, breath: .2, reg: .3, stS: NaN, mel: 0, speed: 0, pauses: .5, recent: [], lastOn: -1, ons: [], lastSound: -1e9, soundTime: 0 };
+  const s = { init: false, floor: -60, peak: -30, t: 0, loud: 0, dbS: -60, dyn: 0, hard: .3, breath: .2, reg: .3, stS: NaN, mel: 0, speed: 0, pauses: .5, recent: [], lastOn: -1, ons: [], lastSound: -1e9, soundTime: 0 };
   const ema = (p, x, dt, tau) => p + (x - p) * (1 - Math.exp(-dt / tau));
   return { s, step(r, dt) {
-    s.t += dt; const t = s.t, db = Math.max(r.db, -80), sound = db > SILENCE_DB;
+    s.t += dt; const t = s.t, db = Math.max(r.db, -90);
+    // levels adapt to the microphone and the room: noise floor follows quiet moments, peak follows loud ones
+    if (!s.init && db > -89) { s.floor = db; s.peak = db + 25; s.init = true; }
+    s.floor = db < s.floor ? ema(s.floor, db, dt, .3) : ema(s.floor, db, dt, 30);
+    s.peak = db > s.peak ? ema(s.peak, db, dt, .15) : ema(s.peak, db, dt, 25);
+    const thr = Math.max(s.floor + 9, -80), top = Math.max(s.peak, thr + 18);
+    s.floor = Math.min(s.floor, top - 25);
+    const sound = db > thr;
     if (sound) { s.lastSound = t; s.soundTime += dt; }
-    s.loud = ema(s.loud, clamp((db + 60) / 60), dt, .6); s.dbS = ema(s.dbS, db, dt, 2); s.dyn = ema(s.dyn, clamp(Math.abs(db - s.dbS) / 15), dt, 1.5);
+    s.loud = ema(s.loud, sound ? clamp((db - thr) / (top - thr)) : 0, dt, .6); s.dbS = ema(s.dbS, db, dt, 2); s.dyn = ema(s.dyn, clamp(Math.abs(db - s.dbS) / 15), dt, 1.5);
     if (sound && isFinite(r.centroid)) s.hard = ema(s.hard, logNorm(r.centroid, 250, 5000), dt, .5);
     if (sound && isFinite(r.flat)) s.breath = ema(s.breath, clamp(r.flat / .4), dt, .5);
     if (isFinite(r.pitch)) { const st = 12 * Math.log2(r.pitch / 440); s.reg = ema(s.reg, logNorm(r.pitch, 60, 600), dt, 1); if (isNaN(s.stS)) s.stS = st; s.mel = ema(s.mel, clamp(Math.abs(st - s.stS) / 5), dt, 1); s.stS = ema(s.stS, st, dt, 1.5); }
     s.recent.push({ t, db }); while (s.recent.length && s.recent[0].t < t - .12) s.recent.shift();
     let mn = Infinity; for (const e of s.recent) mn = Math.min(mn, e.db);
-    if (db > -42 && db - mn > 7 && t - s.lastOn > .13) { s.ons.push(t); s.lastOn = t; }
+    if (db > thr + 6 && db - mn > 7 && t - s.lastOn > .13) { s.ons.push(t); s.lastOn = t; }
     while (s.ons.length && s.ons[0] < t - 3) s.ons.shift();
     s.speed = ema(s.speed, clamp(s.ons.length / Math.min(3, Math.max(t, .5)) / 6), dt, 1.5);
     s.pauses = ema(s.pauses, sound ? 0 : 1, dt, 3);
@@ -335,7 +343,7 @@ function flood() {
     if (run.A[l] <= 0.002) continue;
     const L = quantile(T[l], run.A[l]); run.level[l] = L;
     const t = T[l], m = M[l];
-    for (let i = 0; i < gn; i++) { const d = smooth(-0.03, 0.03, L - t[i]); if (d > m[i]) m[i] = d; }
+    for (let i = 0; i < gn; i++) { const d = smooth(-0.01, DEPTH, L - t[i]); if (d > m[i]) m[i] = d; }   // shallow water near the shore, full effect in the deep
   }
 }
 
@@ -441,6 +449,58 @@ function showLevels() {
 $("legend").innerHTML = "Bars: area flooded so far. Tick: what the voice is asking for right now. Words: " +
   Object.entries(CAT_COLOR).filter(([k]) => k !== "other").map(([k, c]) => `<span><i style="background:${c}"></i>${k}</span>`).join("");
 
+// ---------------- speech to text, on the phone (Whisper tiny, English) ----------------
+const ASR_SRC = `
+import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js";
+env.allowLocalModels = false;
+let asr = null;
+const ready = pipeline("automatic-speech-recognition", "onnx-community/whisper-tiny.en", {
+  dtype: { encoder_model: "fp32", decoder_model_merged: "q8" }, device: "wasm",
+  progress_callback: p => { if (p.status === "progress") postMessage({ type: "progress", file: p.file, loaded: p.loaded, total: p.total }); }
+}).then(a => { asr = a; postMessage({ type: "ready" }); }).catch(e => postMessage({ type: "error", message: String(e && e.message || e) }));
+onmessage = async e => { await ready; const { id, audio } = e.data;
+  if (!asr) return postMessage({ type: "text", id, text: "" });
+  try { const out = await asr(audio); postMessage({ type: "text", id, text: (out.text || "").trim() }); }
+  catch (err) { postMessage({ type: "text", id, text: "", error: String(err) }); } };`;
+let asrW = null, asrState = "off", asrId = 0; const asrCalls = new Map(), asrFiles = {};
+function asrStart() {
+  if (asrW) return;
+  asrState = "loading";
+  asrW = new Worker(URL.createObjectURL(new Blob([ASR_SRC], { type: "text/javascript" })), { type: "module" });
+  asrW.onmessage = e => { const m = e.data;
+    if (m.type === "progress") { asrFiles[m.file] = [m.loaded || 0, m.total || 0]; const v = Object.values(asrFiles), a = v.reduce((x, y) => x + y[0], 0), b = v.reduce((x, y) => x + y[1], 0);
+      $("micNote").textContent = `Loading the speech model (first time only): ${(a / 1e6).toFixed(0)} of ${(b / 1e6).toFixed(0)} MB`; }
+    else if (m.type === "ready") { asrState = "ready"; $("micNote").textContent = "Speech model ready: words are heard on the phone itself."; }
+    else if (m.type === "error") { asrState = "error"; $("micNote").textContent = "The speech model could not load (" + m.message + "). Voice qualities still work; type the words for recordings."; asrCalls.forEach(r => r("")); asrCalls.clear(); }
+    else if (m.type === "text") { const r = asrCalls.get(m.id); asrCalls.delete(m.id); r && r(m.text); } };
+  asrW.onerror = e => { asrState = "error"; $("micNote").textContent = "The speech model could not start: " + (e.message || "worker error"); asrCalls.forEach(r => r("")); asrCalls.clear(); };
+}
+function transcribe(audio) {
+  asrStart();
+  if (asrState === "error") return Promise.resolve("");
+  return new Promise(res => { const id = ++asrId; asrCalls.set(id, t => res(cleanText(t))); asrW.postMessage({ id, audio }, [audio.buffer]); });
+}
+// Whisper writes sounds it cannot read as words in brackets, e.g. [Music]; drop those
+function cleanText(t) { return (t || "").replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g, " ").replace(/\s+/g, " ").trim(); }
+// cut a performance into phrases at pauses (each at most 7 s)
+function phrases(tl) {
+  const out = []; let cur = null;
+  for (const f of tl) {
+    if (f.sound) { if (!cur) cur = { t0: Math.max(0, f.t - .15), t1: f.t, snd: 0 }; cur.t1 = f.t; cur.snd += f.dt; }
+    if (cur && ((!f.sound && f.silence > .35) || f.t - cur.t0 > 7)) { if (cur.snd > .3) out.push(cur); cur = null; }
+  }
+  if (cur && cur.snd > .3) out.push(cur);
+  return out;
+}
+function spread(words, tl, t0, t1) {   // place a phrase's words over its sounding frames
+  const fr = tl.filter(f => f.sound && f.t >= t0 && f.t <= t1); if (!fr.length) return words.map(w => ({ ...w, t: t1 }));
+  return words.map((w, i) => ({ ...w, t: fr[Math.min(fr.length - 1, Math.floor((i + .5) / words.length * fr.length))].t }));
+}
+async function to16k(buf) {
+  const len = Math.ceil(buf.duration * 16000), oc = new OfflineAudioContext(1, len, 16000), src = oc.createBufferSource();
+  src.buffer = buf; src.connect(oc.destination); src.start(); return (await oc.startRendering()).getChannelData(0);
+}
+
 // ---------------- sources ----------------
 let busy = false, stopFn = null, session = null, renderClock = 0;
 const status = (s, err) => { $("status").textContent = s; $("status").classList.toggle("err", !!err); };
@@ -469,14 +529,25 @@ async function loadRecording(file) {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const buf = await ctx.decodeAudioData(await file.arrayBuffer()); ctx.close();
     const { tl, end } = analyzeBuffer(buf);
-    session = { blob: file, tl, end };
-    busy = false; ui(); status(`Ready: ${end.toFixed(1)} s. Press Play.`);
+    session = { blob: file, tl, end, words: null };
+    if (!$("text").value.trim()) {
+      const pcm = await to16k(buf), ph = phrases(tl), words = [];
+      for (let i = 0; i < ph.length; i++) {
+        status(`Listening to the words: phrase ${i + 1} of ${ph.length}${asrState === "loading" ? " (loading the speech model first)" : ""}…`);
+        const a = pcm.slice(Math.floor(ph[i].t0 * 16000), Math.ceil((ph[i].t1 + .2) * 16000));
+        const text = await transcribe(a);
+        if (text) words.push(...spread(classify(text), tl, ph[i].t0, ph[i].t1));
+        if (asrState === "error") break;
+      }
+      session.words = words;
+    }
+    busy = false; ui(); status(`Ready: ${end.toFixed(1)} s${session.words ? `, ${session.words.length} words heard` : ""}. Press Play.`);
   } catch (e) { busy = false; ui(); status("Could not read that recording: " + e.message, true); }
 }
 function play() {
   if (!session) return;
   resetRun(); busy = true; ui();
-  run.words = wordsFromText(session.tl);
+  run.words = $("text").value.trim() ? wordsFromText(session.tl) : (session.words || []).map(w => ({ ...w, live: false }));
   const audio = new Audio(URL.createObjectURL(session.blob));
   let idx = 0, endedAt = null, stopped = false;
   audio.onended = () => endedAt = performance.now();
@@ -504,29 +575,34 @@ async function live() {
   const an = ctx.createAnalyser(); an.fftSize = FRAME; an.smoothingTimeConstant = 0; ctx.createMediaStreamSource(stream).connect(an);
   const fa = frameAnalyzer(ctx.sampleRate), de = descriptors(), buf = new Float32Array(FRAME);
   const chunks = [], rec = new MediaRecorder(stream); rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.start();
-  const tl = [], words = []; let last = performance.now(), on = true, recog = null;
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SR) { recog = new SR(); recog.lang = "en-US"; recog.continuous = true; recog.interimResults = true;
-    recog.onresult = e => { let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) { const txt = e.results[i][0].transcript;
-        if (e.results[i].isFinal) { const cw = classify(txt); addHeard(txt, cw); for (const w of cw) { const x = { ...w, t: de.s.t, live: true }; words.push(x); run.words.push(x); } }
-        else interim += txt; }
-      setInterim(interim); };
-    recog.onerror = e => { $("micNote").textContent = "Speech recognition: " + e.error + (e.error === "audio-capture" || e.error === "not-allowed" ? ". The voice is still measured; words may not arrive." : ""); };
-    recog.onend = () => { if (on) try { recog.start(); } catch (e) {} };
-    try { recog.start(); } catch (e) {} }
-  else $("micNote").textContent = "This browser has no speech recognition, so only the voice qualities are used.";
-  const end = () => { if (!on) return; on = false; try { recog && (recog.onend = null, recog.stop()); } catch (e) {}
-    rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); ctx.close(); session = { blob: new Blob(chunks, { type: rec.mimeType }), tl, end: de.s.t, liveWords: words };
-      $("text").value = $("text").value || words.map(w => w.w).join(" "); finish(); };
+  const tl = [], words = []; let last = performance.now(), on = true, pending = 0;
+  asrStart();
+  // raw sound for the speech model, resampled to 16 kHz
+  const proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(); mute.gain.value = 0;
+  ctx.createMediaStreamSource(stream).connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  const ratio = ctx.sampleRate / 16000; let pcm = [], acc = 0, cnt = 0, ph = 0, chunk = null;
+  proc.onaudioprocess = e => { const d = e.inputBuffer.getChannelData(0); for (let i = 0; i < d.length; i++) { acc += d[i]; cnt++; if (++ph >= ratio) { pcm.push(acc / cnt); acc = 0; cnt = 0; ph -= ratio; } } if (pcm.length > 16000 * 9) pcm = pcm.slice(-16000 * 9); };
+  const flush = () => { const c = chunk; chunk = null; if (!c || c.snd < .3) return;
+    const n = Math.min(pcm.length, Math.ceil((de.s.t - c.t0 + .2) * 16000)), audio = Float32Array.from(pcm.slice(pcm.length - n));
+    pending++; setInterim(" …");
+    transcribe(audio).then(text => { pending--; setInterim(pending ? " …" : "");
+      if (!text) return; const cw = classify(text); addHeard(text, cw);
+      for (const w of cw) { const x = { ...w, t: de.s.t, live: true }; words.push(x); if (on) run.words.push(x); } }); };
+  const end = () => { if (!on) return; flush(); on = false; proc.disconnect();
+    rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); ctx.close(); session = { blob: new Blob(chunks, { type: rec.mimeType }), tl, end: de.s.t, words };
+      finish(); };
     rec.stop(); };
+  const segment = fr => {
+    if (fr.sound) { if (!chunk) { chunk = { t0: Math.max(0, fr.t - .15), snd: 0 }; pcm = pcm.slice(-Math.ceil(16000 * .3)); } chunk.snd += fr.dt; }
+    if (chunk && ((!fr.sound && fr.silence > .35) || fr.t - chunk.t0 > 7)) flush();
+  };
   stopFn = end;
   status("Listening. Stops after 3 s of silence.");
   const tick = now => {
     if (!on) return;
     const dt = Math.min(.1, (now - last) / 1000); last = now;
     an.getFloatTimeDomainData(buf);
-    const fr = de.step(fa(buf), dt); tl.push(fr); advance(fr);
+    const fr = de.step(fa(buf), dt); tl.push(fr); segment(fr); advance(fr);
     throttledRender(now);
     if ((fr.soundTime > 2 && fr.silence > 3) || fr.t > 300) return end();
     requestAnimationFrame(tick);
