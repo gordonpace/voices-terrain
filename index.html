@@ -54,14 +54,14 @@ textarea{width:100%;min-height:110px;font:16px/1.4 Archivo,system-ui,sans-serif;
 </style>
 <header>
   <h1>Voice terrain</h1>
-  <div class="sub">Words reshape the map. The voice raises the water. What floods stays flooded.</div>
+  <div class="sub">Words reshape the map. The voice raises the water. What floods stays flooded. <b>Version 4</b></div>
 </header>
 <main>
   <div class="tabs" role="tablist">
     <button id="tMap" class="on">Map</button><button id="tMask">Masks</button><button id="tPhoto">Photo</button>
   </div>
   <div class="stage"><canvas id="view" width="600" height="800"></canvas><img id="final" alt="Final image: press and hold to save"></div>
-  <div class="heard" id="heard"><span class="lbl">Hearing</span><div><span id="heardText"></span><span id="heardInterim"></span></div></div>
+  <div class="heard" id="heard"><span class="lbl">Hearing <span id="asrState">· speech model not loaded yet</span></span><div><span id="heardText"></span><span id="heardInterim"></span></div></div>
   <div class="row">
     <label class="btn">Photo<input id="photoIn" type="file" accept="image/*"></label>
     <button id="mic">Live microphone</button>
@@ -432,11 +432,11 @@ function drawPhoto() {
       const Y = .299 * r + .587 * g + .114 * b, sat = 1 + .7 * k; r = Y + (r - Y) * sat; g = Y + (g - Y) * sat; b = Y + (b - Y) * sat; }
     k = m(4); if (k) { r = clamp(r); g = clamp(g); b = clamp(b);                                                         // lost tones: flat poster areas
       r += (Math.round(r * 2.5) / 2.5 - r) * k; g += (Math.round(g * 2.5) / 2.5 - g) * k; b += (Math.round(b * 2.5) / 2.5 - b) * k; }
-    k = m(3); if (k) { const Y = .299 * r + .587 * g + .114 * b; r += (Y - r) * k * .85; g += (Y - g) * k * .85; b += (Y - b) * k * .85; } // colour drain
+    k = m(3); if (k) { const Y = .299 * r + .587 * g + .114 * b; r += (Y - r) * k * .6; g += (Y - g) * k * .6; b += (Y - b) * k * .6; } // colour drain
     k = m(5); if (k) { const Y = clamp(.299 * r + .587 * g + .114 * b);                                                   // tint: duotone
       const tr = dk[0] * (1 - Y) * Y * 2 + lt[0] * Y * Y + 0, tg = dk[1] * (1 - Y) * Y * 2 + lt[1] * Y * Y, tb = dk[2] * (1 - Y) * Y * 2 + lt[2] * Y * Y;
       r += (tr - r) * k * .85; g += (tg - g) * k * .85; b += (tb - b) * k * .85; }
-    k = m(1); if (k) { const f = 1 - .38 * k; r *= f; g *= f; b *= f; }                                                  // darkening
+    k = m(1); if (k) { const f = 1 - .28 * k; r *= f; g *= f; b *= f; }                                                  // darkening
     d[4 * i] = r * 255; d[4 * i + 1] = g * 255; d[4 * i + 2] = b * 255; d[4 * i + 3] = 255;
   }
   vg.putImageData(out, 0, 0);
@@ -463,17 +463,18 @@ onmessage = async e => { await ready; const { id, audio } = e.data;
   try { const out = await asr(audio); postMessage({ type: "text", id, text: (out.text || "").trim() }); }
   catch (err) { postMessage({ type: "text", id, text: "", error: String(err) }); } };`;
 let asrW = null, asrState = "off", asrId = 0; const asrCalls = new Map(), asrFiles = {};
+function asrNote(t, err) { const e = $("asrState"); e.textContent = "· " + t; e.style.color = err ? "var(--acc)" : ""; }
 function asrStart() {
   if (asrW) return;
-  asrState = "loading";
+  asrState = "loading"; asrNote("starting the speech model…");
   asrW = new Worker(URL.createObjectURL(new Blob([ASR_SRC], { type: "text/javascript" })), { type: "module" });
   asrW.onmessage = e => { const m = e.data;
     if (m.type === "progress") { asrFiles[m.file] = [m.loaded || 0, m.total || 0]; const v = Object.values(asrFiles), a = v.reduce((x, y) => x + y[0], 0), b = v.reduce((x, y) => x + y[1], 0);
-      $("micNote").textContent = `Loading the speech model (first time only): ${(a / 1e6).toFixed(0)} of ${(b / 1e6).toFixed(0)} MB`; }
-    else if (m.type === "ready") { asrState = "ready"; $("micNote").textContent = "Speech model ready: words are heard on the phone itself."; }
-    else if (m.type === "error") { asrState = "error"; $("micNote").textContent = "The speech model could not load (" + m.message + "). Voice qualities still work; type the words for recordings."; asrCalls.forEach(r => r("")); asrCalls.clear(); }
+      asrNote(`loading the speech model, ${(a / 1e6).toFixed(0)} of ${(b / 1e6).toFixed(0)} MB (first time only)`); }
+    else if (m.type === "ready") { asrState = "ready"; asrNote("speech model ready"); }
+    else if (m.type === "error") { asrState = "error"; asrNote("speech model failed: " + m.message, true); asrCalls.forEach(r => r("")); asrCalls.clear(); }
     else if (m.type === "text") { const r = asrCalls.get(m.id); asrCalls.delete(m.id); r && r(m.text); } };
-  asrW.onerror = e => { asrState = "error"; $("micNote").textContent = "The speech model could not start: " + (e.message || "worker error"); asrCalls.forEach(r => r("")); asrCalls.clear(); };
+  asrW.onerror = e => { asrState = "error"; asrNote("speech model could not start: " + (e.message || "worker error"), true); asrCalls.forEach(r => r("")); asrCalls.clear(); };
 }
 function transcribe(audio) {
   asrStart();
@@ -584,8 +585,9 @@ async function live() {
   proc.onaudioprocess = e => { const d = e.inputBuffer.getChannelData(0); for (let i = 0; i < d.length; i++) { acc += d[i]; cnt++; if (++ph >= ratio) { pcm.push(acc / cnt); acc = 0; cnt = 0; ph -= ratio; } } if (pcm.length > 16000 * 9) pcm = pcm.slice(-16000 * 9); };
   const flush = () => { const c = chunk; chunk = null; if (!c || c.snd < .3) return;
     const n = Math.min(pcm.length, Math.ceil((de.s.t - c.t0 + .2) * 16000)), audio = Float32Array.from(pcm.slice(pcm.length - n));
-    pending++; setInterim(" …");
-    transcribe(audio).then(text => { pending--; setInterim(pending ? " …" : "");
+    pending++; setInterim(" … (transcribing a phrase)");
+    transcribe(audio).then(text => { pending--; setInterim(pending ? " … (transcribing a phrase)" : "");
+      if (!text) { asrNote(asrState === "ready" ? "speech model ready · last phrase had no words" : asrState === "error" ? "speech model failed" : "loading the speech model…"); }
       if (!text) return; const cw = classify(text); addHeard(text, cw);
       for (const w of cw) { const x = { ...w, t: de.s.t, live: true }; words.push(x); if (on) run.words.push(x); } }); };
   const end = () => { if (!on) return; flush(); on = false; proc.disconnect();
